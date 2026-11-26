@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../mock/mock_data.dart';
+import '../models/capture_location.dart';
 import '../models/scan_history.dart';
 import '../models/species.dart';
 
@@ -18,7 +19,7 @@ class KahoyStore extends ChangeNotifier {
   static final KahoyStore instance = KahoyStore._();
 
   static const String _dbName = 'kahoy_scan.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
 
   /// Bundled catalog: ang 5 species na na-train. Walang sample scan.
   static const Set<String> _bundledIds = {
@@ -56,14 +57,18 @@ class KahoyStore extends ChangeNotifier {
       )) {
         await db.update(
           'Species',
-          {
-            'ImagePath': s.imagePath,
-            'Gallery': jsonEncode(s.gallery),
-          },
+          {'ImagePath': s.imagePath, 'Gallery': jsonEncode(s.gallery)},
           where: 'SpeciesID = ?',
           whereArgs: [s.id],
         );
       }
+    }
+    if (oldVersion < 3) {
+      await db.execute('ALTER TABLE ScanHistory ADD COLUMN Latitude REAL');
+      await db.execute('ALTER TABLE ScanHistory ADD COLUMN Longitude REAL');
+      await db.execute(
+        'ALTER TABLE ScanHistory ADD COLUMN LocationAccuracy REAL',
+      );
     }
   }
 
@@ -91,6 +96,9 @@ class KahoyStore extends ChangeNotifier {
         ImagePath TEXT NOT NULL,
         ConfidenceScore REAL NOT NULL,
         Timestamp TEXT NOT NULL,
+        Latitude REAL,
+        Longitude REAL,
+        LocationAccuracy REAL,
         FOREIGN KEY (SpeciesID) REFERENCES Species (SpeciesID)
       )
     ''');
@@ -165,6 +173,9 @@ class KahoyStore extends ChangeNotifier {
         'ImagePath': scan.imagePath,
         'ConfidenceScore': scan.confidenceScore,
         'Timestamp': scan.timestamp.toIso8601String(),
+        'Latitude': scan.location?.latitude,
+        'Longitude': scan.location?.longitude,
+        'LocationAccuracy': scan.location?.accuracyMeters,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     } catch (e) {
       debugPrint('[Kahoy] hindi na-save ang scan: $e');
@@ -235,5 +246,10 @@ class KahoyStore extends ChangeNotifier {
     imagePath: r['ImagePath'] as String,
     confidenceScore: (r['ConfidenceScore'] as num).toDouble(),
     timestamp: DateTime.parse(r['Timestamp'] as String),
+    location: CaptureLocation.fromValues(
+      r['Latitude'],
+      r['Longitude'],
+      r['LocationAccuracy'],
+    ),
   );
 }

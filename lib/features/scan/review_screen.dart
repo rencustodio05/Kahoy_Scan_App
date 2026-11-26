@@ -116,17 +116,19 @@ class ReviewScreen extends StatelessWidget {
                         const SizedBox(width: AppSpacing.lg),
                         Expanded(
                           child: _AnalyzeButton(
-  onTap: () {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-       builder: (_) => AnalyzingScreen(
-  image: MemoryImage(photo.bytes),
-  photoBytes: photo.bytes,
-),
-      ),
-    );
-  },
-),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AnalyzingScreen(
+                                    image: MemoryImage(photo.bytes),
+                                    photoBytes: photo.bytes,
+                                    capturedAt: photo.capturedAt,
+                                    location: photo.location,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ),
                       ],
                     ),

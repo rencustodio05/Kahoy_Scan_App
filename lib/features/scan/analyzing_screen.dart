@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../data/models/capture_location.dart';
 import '../../data/models/scan_history.dart';
+import '../../data/services/classification_result.dart';
 import '../../data/services/photo_storage.dart';
 import '../../data/services/tflite_classifier_service.dart';
 import '../../data/store/kahoy_store.dart';
@@ -21,6 +23,10 @@ class AnalyzingScreen extends StatefulWidget {
     super.key,
     required this.image,
     required this.photoBytes,
+    this.capturedAt,
+    this.location,
+    this.classify = _classify,
+    this.savePhoto = PhotoStorage.save,
   });
 
   /// Ang bark photo na kinuha o pinili ng student (para sa display).
@@ -28,6 +34,13 @@ class AnalyzingScreen extends StatefulWidget {
 
   /// Ang parehong larawan bilang bytes (para i-save sa device).
   final Uint8List photoBytes;
+  final DateTime? capturedAt;
+  final CaptureLocation? location;
+  final Future<ClassificationResult> Function(Uint8List) classify;
+  final Future<String> Function(Uint8List) savePhoto;
+
+  static Future<ClassificationResult> _classify(Uint8List bytes) =>
+      TfliteClassifierService.instance.classify(bytes);
 
   @override
   State<AnalyzingScreen> createState() => _AnalyzingScreenState();
@@ -57,10 +70,7 @@ class _AnalyzingScreenState extends State<AnalyzingScreen>
 
   Future<void> _runClassifier() async {
     try {
-      final result = await TfliteClassifierService.instance.classify(
-        widget.photoBytes,
-      );
-      final savedPath = await PhotoStorage.save(widget.photoBytes);
+      final result = await widget.classify(widget.photoBytes);
       if (!mounted) return;
 
       if (result.commonName.isEmpty && result.scientificName.isEmpty) {
@@ -68,32 +78,38 @@ class _AnalyzingScreenState extends State<AnalyzingScreen>
         return;
       }
 
-      final species = result.isHighConfidence
+      final matched = result.isHighConfidence;
+      final species = matched
           ? KahoyStore.instance.speciesByCommonName(result.commonName)
           : null;
+      final savedPath = await widget.savePhoto(widget.photoBytes);
+      if (!mounted) return;
 
-      await KahoyStore.instance.addScan(
-        ScanHistory(
-          id: 'scan-${DateTime.now().microsecondsSinceEpoch}',
-          speciesId: species?.id,
-          imagePath: savedPath,
-          confidenceScore: result.confidence,
-          timestamp: DateTime.now(),
-        ),
+      final savedAt = DateTime.now();
+      final scan = ScanHistory(
+        id: 'scan-${savedAt.microsecondsSinceEpoch}',
+        speciesId: species?.id,
+        imagePath: savedPath,
+        confidenceScore: result.confidence,
+        timestamp: widget.capturedAt ?? savedAt,
+        location: widget.location,
       );
+      await KahoyStore.instance.addScan(scan);
 
       if (!mounted) return;
 
-      if (result.isHighConfidence) {
+      if (matched) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => ResultScreen(image: widget.image, result: result),
+            builder: (_) =>
+                ResultScreen(image: widget.image, result: result, scan: scan),
           ),
         );
       } else {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => LowConfidenceScreen(image: widget.image),
+            builder: (_) =>
+                LowConfidenceScreen(image: widget.image, scan: scan),
           ),
         );
       }

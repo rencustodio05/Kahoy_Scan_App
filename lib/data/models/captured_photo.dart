@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'capture_location.dart';
+
 class CapturedPhoto {
   const CapturedPhoto({
     required this.bytes,
@@ -7,6 +9,8 @@ class CapturedPhoto {
     required this.byteSize,
     required this.width,
     required this.height,
+    this.capturedAt,
+    this.location,
   });
 
   final Uint8List bytes;
@@ -14,6 +18,8 @@ class CapturedPhoto {
   final int byteSize;
   final int width;
   final int height;
+  final DateTime? capturedAt;
+  final CaptureLocation? location;
 
   String get sizeLabel {
     final mb = byteSize / (1024 * 1024);

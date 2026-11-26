@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -14,25 +18,148 @@ import 'review_screen.dart';
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({super.key, this.captureService});
 
+  static const routeName = '/capture';
+
+  static MaterialPageRoute<void> route() => MaterialPageRoute<void>(
+    settings: const RouteSettings(name: routeName),
+    builder: (_) => const CaptureScreen(),
+  );
+
   final ImageCaptureService? captureService;
 
   @override
   State<CaptureScreen> createState() => _CaptureScreenState();
 }
 
-class _CaptureScreenState extends State<CaptureScreen> {
+class _CaptureScreenState extends State<CaptureScreen>
+    with WidgetsBindingObserver {
   late final ImageCaptureService _service;
+  bool _openingSource = false;
+  bool _capturing = false;
+  bool _initializingCamera = false;
+  bool _foreground = true;
+  bool _changingFlash = false;
+  CameraController? _camera;
 
   @override
   void initState() {
     super.initState();
     _service = widget.captureService ?? ImageCaptureService();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_startCamera());
   }
 
-  Future<void> _openSource(Future<CapturedPhoto?> Function() pick) async {
+  Future<void> _startCamera() async {
+    if (widget.captureService != null ||
+        kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS) ||
+        !_foreground ||
+        _camera != null ||
+        _initializingCamera) {
+      return;
+    }
+    _initializingCamera = true;
+    CameraController? pending;
     try {
+      final cameras = await availableCameras();
+      if (!mounted || !_foreground || cameras.isEmpty) return;
+      final backCamera = cameras.firstWhere(
+        (camera) => camera.lensDirection == CameraLensDirection.back,
+        orElse: () => cameras.first,
+      );
+      pending = CameraController(
+        backCamera,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
+      await pending.initialize();
+      if (!mounted || !_foreground || _openingSource) return;
+      setState(() => _camera = pending);
+      pending = null;
+      unawaited(_service.prepareLocation());
+    } on CameraException {
+      // Use the system camera if an in-app preview is unavailable.
+    } on MissingPluginException {
+      // The system picker is also the fallback on platforms without a preview.
+    } finally {
+      await pending?.dispose();
+      _initializingCamera = false;
+    }
+  }
+
+  Future<void> _releaseCamera() async {
+    final camera = _camera;
+    if (camera == null) return;
+    if (mounted) setState(() => _camera = null);
+    await camera.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      if (!_openingSource) unawaited(_startCamera());
+    } else if (state == AppLifecycleState.paused) {
+      _foreground = false;
+      unawaited(_service.cancelLocation());
+      unawaited(_releaseCamera());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_service.cancelLocation());
+    unawaited(_camera?.dispose());
+    super.dispose();
+  }
+
+  void _capture() {
+    if (_initializingCamera || _changingFlash) return;
+    final camera = _camera;
+    unawaited(
+      _openSource(
+        camera == null
+            ? _service.takePhoto
+            : () => _service.captureAtShutter(camera.takePicture),
+        capturing: true,
+      ),
+    );
+  }
+
+  Future<void> _toggleFlash() async {
+    final camera = _camera;
+    if (camera == null || _openingSource || _changingFlash) return;
+    setState(() => _changingFlash = true);
+    try {
+      await camera.setFlashMode(
+        camera.value.flashMode == FlashMode.torch
+            ? FlashMode.off
+            : FlashMode.torch,
+      );
+    } on CameraException {
+      if (mounted) _showFriendlyMessage('Flash is unavailable on this camera.');
+    } finally {
+      if (mounted) setState(() => _changingFlash = false);
+    }
+  }
+
+  Future<void> _openSource(
+    Future<CapturedPhoto?> Function() pick, {
+    bool capturing = false,
+  }) async {
+    if (_openingSource) return;
+    setState(() {
+      _openingSource = true;
+      _capturing = capturing;
+    });
+    try {
+      if (!capturing) await _service.cancelLocation();
       final photo = await pick();
       if (!mounted || photo == null) return;
+      await _releaseCamera();
+      if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(builder: (_) => ReviewScreen(photo: photo)),
       );
@@ -49,6 +176,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _showFriendlyMessage(
         'Something went wrong while opening the image. Please try again.',
       );
+    } finally {
+      if (mounted) {
+        setState(() => _openingSource = false);
+        unawaited(_startCamera());
+      }
     }
   }
 
@@ -92,6 +224,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
+    final camera = _camera;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -100,10 +233,18 @@ class _CaptureScreenState extends State<CaptureScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            Image.asset(
-              'assets/images/capture_viewfinder.png',
-              fit: BoxFit.cover,
-            ),
+            if (camera == null)
+              Image.asset(
+                'assets/images/capture_viewfinder.png',
+                fit: BoxFit.cover,
+              )
+            else
+              ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(width: 300, child: CameraPreview(camera)),
+                ),
+              ),
             const ColoredBox(color: AppColors.overlayScrim),
             const Center(
               child: Padding(
@@ -150,18 +291,33 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    OverlayCircleButton(
-                      iconAsset: 'assets/icons/back.svg',
-                      iconWidth: 15.75,
-                      iconHeight: 18,
-                      onTap: () => Navigator.of(context).pop(),
+                    Tooltip(
+                      message: 'Back',
+                      child: OverlayCircleButton(
+                        iconAsset: 'assets/icons/back.svg',
+                        iconWidth: 15.75,
+                        iconHeight: 18,
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
                     ),
-                    OverlayCircleButton(
-                      iconAsset: 'assets/icons/flash.svg',
-                      iconWidth: 15.75,
-                      iconHeight: 18,
-                      onTap: () {},
-                    ),
+                    if (camera != null)
+                      IconButton.filled(
+                        tooltip: camera.value.flashMode == FlashMode.torch
+                            ? 'Turn flash off'
+                            : 'Turn flash on',
+                        style: IconButton.styleFrom(
+                          backgroundColor: AppColors.overlayButton,
+                          foregroundColor: AppColors.cream,
+                        ),
+                        onPressed: _openingSource || _changingFlash
+                            ? null
+                            : _toggleFlash,
+                        icon: Icon(
+                          camera.value.flashMode == FlashMode.torch
+                              ? Icons.flash_on_rounded
+                              : Icons.flash_off_rounded,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -174,6 +330,25 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 padding: EdgeInsets.only(bottom: padding.bottom + 40),
                 child: Column(
                   children: [
+                    if (_openingSource)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                        child: Column(
+                          children: [
+                            const CircularProgressIndicator(
+                              color: AppColors.cream,
+                            ),
+                            if (_capturing)
+                              const Padding(
+                                padding: EdgeInsets.only(top: AppSpacing.sm),
+                                child: Text(
+                                  'Getting phone location…',
+                                  style: AppTextStyles.captureTip,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 32),
                       child: OverlayPill(
@@ -190,10 +365,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
                               height: 14,
                             ),
                             SizedBox(width: AppSpacing.sm),
-                            Text(
-                              'Use good lighting and keep the camera\nsteady',
-                              style: AppTextStyles.captureTip,
-                              textAlign: TextAlign.center,
+                            Flexible(
+                              child: Text(
+                                'Use good lighting and keep the camera steady',
+                                style: AppTextStyles.captureTip,
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                           ],
                         ),
@@ -205,25 +382,18 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _GalleryButton(
-                            onTap: () => _openSource(_service.pickFromGallery),
-                          ),
-                          _ShutterButton(
-                            onTap: () => _openSource(_service.takePhoto),
-                          ),
-                          const SizedBox(
-                            width: 56,
-                            height: 56,
-                            child: Center(
-                              child: IgnorePointer(
-                                child: _AssetIcon(
-                                  asset: 'assets/icons/flip_camera.svg',
-                                  width: 20,
-                                  height: 20,
-                                ),
-                              ),
+                          Tooltip(
+                            message: 'Choose a photo from gallery',
+                            child: _GalleryButton(
+                              onTap: () =>
+                                  _openSource(_service.pickFromGallery),
                             ),
                           ),
+                          Tooltip(
+                            message: 'Take bark photo',
+                            child: _ShutterButton(onTap: _capture),
+                          ),
+                          const SizedBox(width: 56),
                         ],
                       ),
                     ),

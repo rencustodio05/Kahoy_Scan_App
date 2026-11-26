@@ -1,3 +1,5 @@
+import 'capture_location.dart';
+
 class ScanHistory {
   const ScanHistory({
     required this.id,
@@ -5,6 +7,7 @@ class ScanHistory {
     required this.imagePath,
     required this.confidenceScore,
     required this.timestamp,
+    this.location,
   });
 
   final String id;
@@ -14,4 +17,5 @@ class ScanHistory {
   /// Model confidence in the range 0–1.
   final double confidenceScore;
   final DateTime timestamp;
+  final CaptureLocation? location;
 }

@@ -2,67 +2,108 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../data/models/scan_history.dart';
 import '../../data/services/classification_result.dart';
 import '../../data/store/kahoy_store.dart';
+import '../../widgets/capture_location_card.dart';
 import '../catalog/species_details_screen.dart';
+import 'capture_screen.dart';
 
 const Color _cardFill = Color.fromRGBO(255, 255, 255, 0.7);
 
 class ResultScreen extends StatelessWidget {
-  const ResultScreen({super.key, required this.image, required this.result});
+  const ResultScreen({
+    super.key,
+    required this.image,
+    required this.result,
+    required this.scan,
+  });
 
   final ImageProvider image;
   final ClassificationResult result;
+  final ScanHistory scan;
+
+  void _scanAgain(BuildContext context) {
+    final navigator = Navigator.of(context);
+    var foundCapture = false;
+    navigator.popUntil((route) {
+      foundCapture = route.settings.name == CaptureScreen.routeName;
+      return foundCapture || route.isFirst;
+    });
+    if (!foundCapture) navigator.push<void>(CaptureScreen.route());
+  }
 
   @override
   Widget build(BuildContext context) {
     final percent = (result.confidence * 100).round();
+    final species =
+        KahoyStore.instance.speciesById(scan.speciesId) ??
+        KahoyStore.instance.speciesByCommonName(result.commonName);
 
     return Scaffold(
       backgroundColor: AppColors.cream,
+      appBar: AppBar(title: const Text('Scan Result')),
       body: SafeArea(
+        top: false,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Header(onBack: () => Navigator.of(context).maybePop()),
-              const SizedBox(height: 16),
               _HeroImage(image: image),
-              const SizedBox(height: 24),
-              Text(
-                result.commonName,
-                style: AppTextStyles.heroHeading.copyWith(
-                  fontSize: 32,
-                  height: 1.2,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                result.scientificName,
-                style: AppTextStyles.reviewBody.copyWith(
-                  fontStyle: FontStyle.italic,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '$percent% confidence',
-                      style: AppTextStyles.fileName,
-                    ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        result.commonName,
+                        style: AppTextStyles.heroHeading.copyWith(
+                          fontSize: 30,
+                          height: 1.15,
+                        ),
+                      ),
+                      if (result.scientificName.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          result.scientificName,
+                          style: AppTextStyles.reviewBody.copyWith(
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Text(
+                        '$percent% confidence',
+                        style: AppTextStyles.fileName,
+                      ),
+                      const SizedBox(height: 8),
+                      _Bar(
+                        value: result.confidence,
+                        color: AppColors.forest,
+                        height: 8,
+                      ),
+                      if (species != null) ...[
+                        const SizedBox(height: 16),
+                        FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  SpeciesDetailsScreen(species: species),
+                            ),
+                          ),
+                          icon: const Icon(Icons.menu_book_outlined),
+                          label: const Text('View Species Details'),
+                        ),
+                      ],
+                    ],
                   ),
-                  const Icon(Icons.eco, size: 18, color: AppColors.forest),
-                ],
+                ),
               ),
-              const SizedBox(height: 8),
-              _Bar(
-                value: result.confidence,
-                color: AppColors.forest,
-                height: 10,
-              ),
+              const SizedBox(height: 24),
+              CaptureLocationCard(location: scan.location, scanId: scan.id),
               const SizedBox(height: 24),
               Text(
                 'Other possible species',
@@ -125,56 +166,10 @@ class ResultScreen extends StatelessWidget {
               const SizedBox(height: 24),
               SizedBox(
                 width: double.infinity,
-                height: 56,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.forest,
-                    foregroundColor: AppColors.cream,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  onPressed: () {
-                    final species = KahoyStore.instance.speciesByCommonName(
-                      result.commonName,
-                    );
-                    if (species == null) return;
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => SpeciesDetailsScreen(species: species),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.menu_book_rounded, size: 20),
-                  label: Text(
-                    'View Species Details',
-                    style: AppTextStyles.analyzeButton,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.forest,
-                    side: const BorderSide(color: AppColors.forest, width: 2),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  // Bumabalik sa Home. Mula doon, "Scan Bark" ulit.
-                  onPressed: () =>
-                      Navigator.of(context).popUntil((route) => route.isFirst),
+                child: FilledButton.icon(
+                  onPressed: () => _scanAgain(context),
                   icon: const Icon(Icons.photo_camera_outlined, size: 20),
-                  label: Text(
-                    'Scan Again',
-                    style: AppTextStyles.analyzeButton.copyWith(
-                      color: AppColors.forest,
-                    ),
-                  ),
+                  label: const Text('Scan Again'),
                 ),
               ),
               const SizedBox(height: 16),
@@ -203,50 +198,6 @@ class ResultScreen extends StatelessWidget {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.onBack});
-
-  final VoidCallback onBack;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Material(
-              color: AppColors.white,
-              shape: const CircleBorder(),
-              elevation: 2,
-              shadowColor: AppColors.forestShadow,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onBack,
-                child: const SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Icon(
-                    Icons.arrow_back,
-                    size: 22,
-                    color: AppColors.forestDeep,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Text(
-            'Scan Result',
-            style: AppTextStyles.speciesName.copyWith(letterSpacing: 0),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _HeroImage extends StatelessWidget {
   const _HeroImage({required this.image});
 
@@ -255,47 +206,13 @@ class _HeroImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: SizedBox(
-        height: 192,
-        width: double.infinity,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image(image: image, fit: BoxFit.cover),
-            Positioned(
-              top: 12,
-              right: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.forest,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.check_circle,
-                      size: 16,
-                      color: AppColors.cream,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'High Confidence',
-                      style: AppTextStyles.reviewBadge.copyWith(
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+      borderRadius: BorderRadius.circular(24),
+      child: AspectRatio(
+        aspectRatio: 16 / 10,
+        child: Image(
+          image: image,
+          fit: BoxFit.cover,
+          semanticLabel: 'Scanned bark photo',
         ),
       ),
     );

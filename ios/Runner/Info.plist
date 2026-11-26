@@ -51,6 +51,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Kahoy Scan needs camera access to photograph tree bark.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Kahoy Scan records your phone's location with bark photos you take and can show your current location on the map.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Kahoy Scan needs photo library access to choose a bark image.</string>
 	<key>UILaunchStoryboardName</key>

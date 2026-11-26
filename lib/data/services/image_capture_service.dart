@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../models/capture_location.dart';
 import '../models/captured_photo.dart';
+import 'capture_location_service.dart';
 
 enum CapturePermission { camera, gallery }
 
@@ -16,58 +18,91 @@ class CaptureDeniedException implements Exception {
 }
 
 class ImageCaptureService {
-  ImageCaptureService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+  ImageCaptureService({ImagePicker? picker})
+    : _picker = picker ?? ImagePicker();
 
   final ImagePicker _picker;
+  final _locationService = CaptureLocationService();
+  Future<bool>? _pendingLocationPermission;
+  int _locationSession = 0;
 
-  Future<CapturedPhoto?> takePhoto() {
-    return _pick(ImageSource.camera, CapturePermission.camera);
+  Future<void> prepareLocation() async {
+    final session = ++_locationSession;
+    if (await _requestLocationPermission() && session == _locationSession) {
+      await _locationService.prepare();
+    }
   }
 
-  Future<CapturedPhoto?> pickFromGallery() {
-    return _pick(ImageSource.gallery, CapturePermission.gallery);
+  Future<void> cancelLocation() {
+    _locationSession++;
+    return _locationService.cancel();
   }
 
-  Future<CapturedPhoto?> _pick(
-    ImageSource source,
-    CapturePermission permission,
+  Future<bool> _requestLocationPermission() =>
+      _pendingLocationPermission ??= _locationService
+          .requestPermission()
+          .whenComplete(() => _pendingLocationPermission = null);
+
+  Future<CapturedPhoto?> takePhoto() async {
+    await _ensurePermission(CapturePermission.camera);
+    final canReadLocation = await _requestLocationPermission();
+    final file = await _pick(ImageSource.camera, CapturePermission.camera);
+    if (file == null) return null;
+    final capturedAt = DateTime.now();
+    final location = canReadLocation
+        ? await _locationService.read(atShutter: true)
+        : null;
+    return _fromXFile(file, capturedAt: capturedAt, location: location);
+  }
+
+  Future<CapturedPhoto> captureAtShutter(
+    Future<XFile> Function() takePicture,
   ) async {
-    await _ensurePermission(permission);
-
-    XFile? file;
+    final canReadLocation = await _requestLocationPermission();
+    final capturedAt = DateTime.now();
+    final location = canReadLocation
+        ? _locationService.read(atShutter: true)
+        : null;
     try {
-      file = await _picker.pickImage(source: source, imageQuality: 95);
+      final file = await takePicture();
+      return await _fromXFile(
+        file,
+        capturedAt: capturedAt,
+        location: await location,
+      );
+    } catch (_) {
+      if (location != null) await _locationService.cancel();
+      rethrow;
+    }
+  }
+
+  Future<CapturedPhoto?> pickFromGallery() async {
+    final file = await _pick(ImageSource.gallery, CapturePermission.gallery);
+    return file == null ? null : _fromXFile(file);
+  }
+
+  Future<XFile?> _pick(ImageSource source, CapturePermission permission) async {
+    try {
+      return await _picker.pickImage(source: source, imageQuality: 95);
     } on PlatformException catch (error) {
       if (_isAccessDenied(error)) {
         throw CaptureDeniedException(_deniedMessage(permission));
       }
       rethrow;
     }
-
-    if (file == null) return null;
-    return _fromXFile(file);
   }
 
   Future<void> _ensurePermission(CapturePermission permission) async {
     if (kIsWeb) return;
-    if (defaultTargetPlatform != TargetPlatform.android &&
-        defaultTargetPlatform != TargetPlatform.iOS) {
-      return;
-    }
-    if (permission == CapturePermission.gallery &&
-        defaultTargetPlatform == TargetPlatform.android) {
+    // The iOS picker handles its own camera and photo library permissions.
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        permission != CapturePermission.camera) {
       return;
     }
 
-    final status = await _permissionFor(permission).request();
-    if (status.isGranted || status.isLimited) return;
+    final status = await Permission.camera.request();
+    if (status.isGranted) return;
     throw CaptureDeniedException(_deniedMessage(permission));
-  }
-
-  Permission _permissionFor(CapturePermission permission) {
-    return permission == CapturePermission.camera
-        ? Permission.camera
-        : Permission.photos;
   }
 
   bool _isAccessDenied(PlatformException error) {
@@ -86,7 +121,11 @@ class ImageCaptureService {
         : 'Photo library permission is required to choose a bark image.';
   }
 
-  Future<CapturedPhoto> _fromXFile(XFile file) async {
+  Future<CapturedPhoto> _fromXFile(
+    XFile file, {
+    DateTime? capturedAt,
+    CaptureLocation? location,
+  }) async {
     final bytes = await file.readAsBytes();
     final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
@@ -98,9 +137,12 @@ class ImageCaptureService {
         byteSize: bytes.length,
         width: image.width,
         height: image.height,
+        capturedAt: capturedAt,
+        location: location,
       );
     } finally {
       image.dispose();
+      codec.dispose();
     }
   }
 }

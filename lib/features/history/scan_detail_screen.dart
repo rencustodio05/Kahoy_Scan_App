@@ -6,6 +6,7 @@ import '../../data/models/scan_history.dart';
 import '../../data/services/photo_storage.dart';
 import '../../data/store/kahoy_store.dart';
 import '../../widgets/recent_scan_tile.dart' show formatScanTimestamp;
+import '../../widgets/capture_location_card.dart';
 import '../catalog/species_details_screen.dart';
 
 const Color _cardBorder = Color.fromRGBO(27, 67, 50, 0.08);
@@ -188,6 +189,8 @@ class ScanDetailScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              CaptureLocationCard(location: scan.location, scanId: scan.id),
               if (hasMatch) ...[
                 const SizedBox(height: 12),
                 _InfoCard(

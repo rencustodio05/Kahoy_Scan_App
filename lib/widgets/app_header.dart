@@ -34,13 +34,18 @@ class AppHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Kahoy Scan', style: AppTextStyles.appTitle),
-              SizedBox(height: AppSpacing.xs),
-              Text('University of Mindanao', style: AppTextStyles.campusSubtitle),
-            ],
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Kahoy Scan', style: AppTextStyles.appTitle),
+                SizedBox(height: AppSpacing.xs),
+                Text(
+                  'University of Mindanao',
+                  style: AppTextStyles.campusSubtitle,
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -6,6 +6,7 @@ import '../../data/models/scan_history.dart';
 import '../../data/services/photo_storage.dart';
 import '../../data/store/kahoy_store.dart';
 import '../../widgets/recent_scan_tile.dart' show formatScanTimestamp;
+import '../scan/capture_screen.dart';
 import 'scan_detail_screen.dart';
 
 const Color _cardBorder = Color.fromRGBO(27, 67, 50, 0.08);
@@ -18,59 +19,29 @@ class ScanHistoryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.cream,
+      appBar: AppBar(
+        title: const Text('Scan History'),
+        actions: [
+          ListenableBuilder(
+            listenable: KahoyStore.instance,
+            builder: (context, _) => IconButton(
+              tooltip: 'Clear history',
+              onPressed: KahoyStore.instance.scans.isEmpty
+                  ? null
+                  : () => _confirmClearHistory(context),
+              icon: const Icon(Icons.delete_outline_rounded),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
+        top: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: Row(
-                children: [
-                  Material(
-                    color: AppColors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => Navigator.of(context).maybePop(),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: _cardBorder),
-                        ),
-                        child: const Icon(
-                          Icons.arrow_back,
-                          size: 22,
-                          color: AppColors.forestDeep,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Scan History',
-                      style: AppTextStyles.heroHeading.copyWith(
-                        fontSize: 20,
-                        height: 1.3,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => _confirmClearHistory(context),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.forest,
-                    ),
-                    child: const Text('Clear history'),
-                  ),
-                ],
-              ),
-            ),
             const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 16),
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
               child: _PrivacyBanner(),
             ),
             Expanded(
@@ -312,106 +283,33 @@ class _EmptyHistory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 148,
-              height: 148,
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    width: 144,
-                    height: 144,
-                    decoration: const BoxDecoration(
-                      color: AppColors.mint,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  CustomPaint(
-                    size: const Size(116, 116),
-                    painter: _DashedCirclePainter(),
-                  ),
-                  const Icon(Icons.schedule, size: 52, color: AppColors.forest),
-                  Positioned(
-                    right: -4,
-                    bottom: 4,
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
-                        color: AppColors.amberSoft,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.eco,
-                        size: 22,
-                        color: AppColors.amber,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            const CircleAvatar(
+              radius: 30,
+              backgroundColor: AppColors.mint,
+              foregroundColor: AppColors.forest,
+              child: Icon(Icons.history_rounded, size: 30),
             ),
-            const SizedBox(height: 24),
-            Text(
-              'No scans yet',
-              style: AppTextStyles.speciesName.copyWith(
-                fontSize: 18,
-                letterSpacing: 0,
-              ),
-            ),
-            const SizedBox(height: 8),
-            RichText(
+            const SizedBox(height: 16),
+            const Text('No scans yet', style: AppTextStyles.sectionTitle),
+            const Text(
+              'Your scans are saved here after analysis.',
               textAlign: TextAlign.center,
-              text: TextSpan(
-                style: AppTextStyles.reviewBody.copyWith(
-                  color: AppColors.brown,
-                  height: 1.5,
-                ),
-                children: [
-                  const TextSpan(text: 'Tap '),
-                  TextSpan(
-                    text: 'Scan',
-                    style: AppTextStyles.fileName.copyWith(
-                      color: AppColors.forestDeep,
-                    ),
-                  ),
-                  const TextSpan(
-                    text: ' to start identifying tree bark around you.',
-                  ),
-                ],
-              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: () =>
+                  Navigator.of(context).push<void>(CaptureScreen.route()),
+              icon: const Icon(Icons.photo_camera_outlined),
+              label: const Text('Scan Bark'),
             ),
           ],
         ),
       ),
     );
   }
-}
-
-class _DashedCirclePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..color = AppColors.forest.withValues(alpha: 0.35);
-
-    final path = Path()..addOval(Offset.zero & size);
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        canvas.drawPath(metric.extractPath(distance, distance + 5), paint);
-        distance += 9;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

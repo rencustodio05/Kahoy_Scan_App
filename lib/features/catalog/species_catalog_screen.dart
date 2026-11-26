@@ -2,12 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/models/species.dart';
 import '../../data/services/photo_storage.dart';
 import '../../data/store/kahoy_store.dart';
 import 'species_details_screen.dart';
-
-const Color _cardBorder = Color.fromRGBO(27, 67, 50, 0.08);
 
 class SpeciesCatalogScreen extends StatefulWidget {
   const SpeciesCatalogScreen({super.key});
@@ -17,186 +16,155 @@ class SpeciesCatalogScreen extends StatefulWidget {
 }
 
 class _SpeciesCatalogScreenState extends State<SpeciesCatalogScreen> {
-  final TextEditingController _controller = TextEditingController();
-  String _query = '';
+  final _search = TextEditingController();
 
   @override
   void dispose() {
-    _controller.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  List<Species> get _filtered {
-    final all = KahoyStore.instance.activeSpecies;
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return all;
-    return all.where((s) {
-      return s.commonName.toLowerCase().contains(q) ||
-          s.scientificName.toLowerCase().contains(q);
-    }).toList();
+  void _open(Species species) {
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SpeciesDetailsScreen(species: species),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final items = _filtered;
-
+    final store = KahoyStore.instance;
     return Scaffold(
-      backgroundColor: AppColors.cream,
+      appBar: AppBar(title: const Text('Species Catalog')),
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: Row(
-                children: [
-                  _BackButton(onTap: () => Navigator.of(context).maybePop()),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Species Catalog',
-                      style: AppTextStyles.heroHeading.copyWith(
-                        fontSize: 22,
-                        height: 1.3,
-                        fontWeight: FontWeight.w700,
+        top: false,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([store, _search]),
+          builder: (context, _) {
+            final all = store.activeSpecies;
+            final query = _search.text.trim().toLowerCase();
+            final items = all
+                .where(
+                  (species) =>
+                      species.commonName.toLowerCase().contains(query) ||
+                      species.scientificName.toLowerCase().contains(query),
+                )
+                .toList();
+            final count = items.length;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.xl,
+                    AppSpacing.sm,
+                    AppSpacing.xl,
+                    AppSpacing.md,
+                  ),
+                  child: TextField(
+                    controller: _search,
+                    textInputAction: TextInputAction.search,
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    decoration: InputDecoration(
+                      hintText: 'Search common or scientific name',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              onPressed: _search.clear,
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                      filled: true,
+                      fillColor: AppColors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.lg),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadii.lg),
+                        borderSide: const BorderSide(
+                          color: AppColors.forestOverlay,
+                        ),
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: _SearchField(
-                controller: _controller,
-                onChanged: (value) => setState(() => _query = value),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.help_outline,
-                    size: 14,
-                    color: AppColors.brown,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.xl,
+                    0,
+                    AppSpacing.xl,
+                    AppSpacing.md,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Available offline',
-                    style: AppTextStyles.timestamp.copyWith(fontSize: 13),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: AppSpacing.md,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      Text(
+                        query.isEmpty
+                            ? '$count species'
+                            : '$count of ${all.length} species',
+                        style: AppTextStyles.fileName,
+                      ),
+                      const Text(
+                        'Available offline',
+                        style: AppTextStyles.timestamp,
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: items.isEmpty
-                  ? const _EmptySearch()
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                      itemCount: items.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) {
-                        final species = items[index];
-                        return _SpeciesCard(
-                          species: species,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    SpeciesDetailsScreen(species: species),
+                ),
+                Expanded(
+                  child: items.isEmpty
+                      ? _EmptyCatalog(
+                          searching: query.isNotEmpty,
+                          onClear: _search.clear,
+                        )
+                      : LayoutBuilder(
+                          builder: (context, constraints) {
+                            final scale =
+                                MediaQuery.textScalerOf(context).scale(16) / 16;
+                            final columns =
+                                constraints.maxWidth < 360 || scale > 1.3
+                                ? 1
+                                : (constraints.maxWidth / 175).floor().clamp(
+                                    2,
+                                    5,
+                                  );
+                            return GridView.builder(
+                              key: const PageStorageKey('species-grid'),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: const EdgeInsets.fromLTRB(
+                                AppSpacing.xl,
+                                0,
+                                AppSpacing.xl,
+                                AppSpacing.xxl,
                               ),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: columns,
+                                    crossAxisSpacing: AppSpacing.md,
+                                    mainAxisSpacing: AppSpacing.md,
+                                    mainAxisExtent: 126 + 88 * scale,
+                                  ),
+                              itemCount: count,
+                              itemBuilder: (context, index) {
+                                final species = items[index];
+                                return _SpeciesCard(
+                                  species: species,
+                                  onTap: () => _open(species),
+                                );
+                              },
                             );
                           },
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BackButton extends StatelessWidget {
-  const _BackButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.white,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _cardBorder),
-          ),
-          child: const Icon(
-            Icons.arrow_back,
-            size: 22,
-            color: AppColors.forestDeep,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchField extends StatelessWidget {
-  const _SearchField({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 52,
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _cardBorder),
-      ),
-      child: TextField(
-        controller: controller,
-        onChanged: onChanged,
-        textInputAction: TextInputAction.search,
-        style: AppTextStyles.reviewBody.copyWith(
-          fontSize: 16,
-          color: AppColors.forestDeep,
-        ),
-        cursorColor: AppColors.forest,
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          hintText: 'Search species...',
-          hintStyle: AppTextStyles.reviewBody.copyWith(
-            fontSize: 16,
-            color: AppColors.brown.withValues(alpha: 0.6),
-          ),
-          prefixIcon: const Icon(
-            Icons.search,
-            size: 22,
-            color: AppColors.brown,
-          ),
-          suffixIcon: controller.text.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(Icons.close, size: 20),
-                  color: AppColors.brown,
-                  onPressed: () {
-                    controller.clear();
-                    onChanged('');
-                  },
+                        ),
                 ),
-          contentPadding: const EdgeInsets.symmetric(vertical: 15),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -211,97 +179,93 @@ class _SpeciesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.white,
-      borderRadius: BorderRadius.circular(20),
+    return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _cardBorder),
-          ),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: Image(
-                    image: ResizeImage(
-                      imageFromPath(species.imagePath),
-                      width: 200,
-                    ),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const ColoredBox(
-                      color: AppColors.mint,
-                      child: Center(
-                        child: Icon(
-                          Icons.park_outlined,
-                          size: 28,
-                          color: AppColors.forest,
-                        ),
-                      ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Image(
+                image: ResizeImage(
+                  imageFromPath(species.imagePath),
+                  width: 420,
+                ),
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => const ColoredBox(
+                  color: AppColors.mint,
+                  child: Center(
+                    child: Icon(
+                      Icons.park_outlined,
+                      size: 36,
+                      color: AppColors.forest,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      species.commonName,
-                      style: AppTextStyles.speciesName.copyWith(
-                        fontSize: 18,
-                        letterSpacing: 0,
-                      ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    species.commonName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.speciesName,
+                  ),
+                  Text(
+                    species.scientificName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.timestamp.copyWith(
+                      fontStyle: FontStyle.italic,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      species.scientificName,
-                      style: AppTextStyles.timestamp.copyWith(
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _EmptySearch extends StatelessWidget {
-  const _EmptySearch();
+class _EmptyCatalog extends StatelessWidget {
+  const _EmptyCatalog({required this.searching, required this.onClear});
+
+  final bool searching;
+  final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.xxl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.search_off, size: 40, color: AppColors.brown),
-            const SizedBox(height: 12),
-            Text(
-              'No species found',
-              style: AppTextStyles.speciesName.copyWith(letterSpacing: 0),
+            Icon(
+              searching ? Icons.search_off_rounded : Icons.park_outlined,
+              size: 36,
+              color: AppColors.forest,
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: AppSpacing.md),
             Text(
-              'Try a different name.',
+              searching ? 'No matching species' : 'No species available',
+              style: AppTextStyles.sectionTitle,
               textAlign: TextAlign.center,
-              style: AppTextStyles.reviewBody,
             ),
+            if (searching) ...[
+              const Text(
+                'Try a different common or scientific name.',
+                textAlign: TextAlign.center,
+              ),
+              TextButton(onPressed: onClear, child: const Text('Clear search')),
+            ],
           ],
         ),
       ),

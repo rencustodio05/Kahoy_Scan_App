@@ -2,16 +2,23 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../data/models/scan_history.dart';
+import '../../widgets/capture_location_card.dart';
 import '../catalog/species_catalog_screen.dart';
 
 const Color _cardFill = Color.fromRGBO(255, 255, 255, 0.7);
 const Color _amberBorder = Color.fromRGBO(232, 163, 61, 0.3);
 
 class LowConfidenceScreen extends StatelessWidget {
-  const LowConfidenceScreen({super.key, required this.image});
+  const LowConfidenceScreen({
+    super.key,
+    required this.image,
+    required this.scan,
+  });
 
   /// Ang bark photo na na-scan.
   final ImageProvider image;
+  final ScanHistory scan;
 
   static const List<(IconData, String)> _tips = [
     (Icons.wb_sunny_outlined, 'Ensure good, even lighting'),
@@ -39,6 +46,10 @@ class LowConfidenceScreen extends StatelessWidget {
             children: [
               _Header(onBack: () => Navigator.of(context).maybePop()),
               const SizedBox(height: 16),
+              if (scan.location != null) ...[
+                CaptureLocationCard(location: scan.location, scanId: scan.id),
+                const SizedBox(height: 16),
+              ],
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -158,7 +169,10 @@ class LowConfidenceScreen extends StatelessWidget {
                   ),
                   onPressed: () => _retake(context),
                   icon: const Icon(Icons.photo_camera_outlined, size: 20),
-                  label: Text('Retake Photo', style: AppTextStyles.analyzeButton),
+                  label: Text(
+                    'Retake Photo',
+                    style: AppTextStyles.analyzeButton,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
