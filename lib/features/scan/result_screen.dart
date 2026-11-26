@@ -6,6 +6,7 @@ import '../../data/models/scan_history.dart';
 import '../../data/services/classification_result.dart';
 import '../../data/store/kahoy_store.dart';
 import '../../widgets/capture_location_card.dart';
+import '../../widgets/scan_bookmark_button.dart';
 import '../catalog/species_details_screen.dart';
 import 'capture_screen.dart';
 
@@ -42,7 +43,13 @@ class ResultScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: AppColors.cream,
-      appBar: AppBar(title: const Text('Scan Result')),
+      appBar: AppBar(
+        title: const Text('Scan Result'),
+        actions: [
+          ScanBookmarkButton(scanId: scan.id),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: SingleChildScrollView(

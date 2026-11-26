@@ -7,6 +7,7 @@ import '../../data/services/photo_storage.dart';
 import '../../data/store/kahoy_store.dart';
 import '../../widgets/recent_scan_tile.dart' show formatScanTimestamp;
 import '../../widgets/capture_location_card.dart';
+import '../../widgets/scan_bookmark_button.dart';
 import '../catalog/species_details_screen.dart';
 
 const Color _cardBorder = Color.fromRGBO(27, 67, 50, 0.08);
@@ -67,6 +68,7 @@ class ScanDetailScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  ScanBookmarkButton(scanId: scan.id),
                 ],
               ),
               const SizedBox(height: 16),
@@ -104,10 +106,12 @@ class ScanDetailScreen extends StatelessWidget {
                             fontSize: hasMatch ? 32 : 26,
                             height: 1.2,
                             fontWeight: FontWeight.w700,
-                            fontStyle:
-                                hasMatch ? FontStyle.normal : FontStyle.italic,
-                            color:
-                                hasMatch ? AppColors.forestDeep : AppColors.brown,
+                            fontStyle: hasMatch
+                                ? FontStyle.normal
+                                : FontStyle.italic,
+                            color: hasMatch
+                                ? AppColors.forestDeep
+                                : AppColors.brown,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -200,7 +204,8 @@ class ScanDetailScreen extends StatelessWidget {
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => SpeciesDetailsScreen(species: species),
+                          builder: (_) =>
+                              SpeciesDetailsScreen(species: species),
                         ),
                       );
                     },
@@ -325,7 +330,10 @@ class _Bar extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           DecoratedBox(
-            decoration: BoxDecoration(color: AppColors.mint, borderRadius: radius),
+            decoration: BoxDecoration(
+              color: AppColors.mint,
+              borderRadius: radius,
+            ),
           ),
           FractionallySizedBox(
             alignment: Alignment.centerLeft,

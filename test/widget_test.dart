@@ -15,7 +15,9 @@ void main() {
       expect(find.text('Species Catalog'), findsOneWidget);
       expect(find.text('Scan History'), findsOneWidget);
       expect(find.text('Locations'), findsNWidgets(2));
+      expect(find.text('Collection'), findsOneWidget);
       expect(find.text('Recent Scans'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('No scans yet'), 160);
       expect(find.text('No scans yet'), findsOneWidget);
     },
   );

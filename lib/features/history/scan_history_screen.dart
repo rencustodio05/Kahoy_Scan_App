@@ -6,6 +6,8 @@ import '../../data/models/scan_history.dart';
 import '../../data/services/photo_storage.dart';
 import '../../data/store/kahoy_store.dart';
 import '../../widgets/recent_scan_tile.dart' show formatScanTimestamp;
+import '../../widgets/scan_bookmark_button.dart';
+import '../collection/collection_screen.dart';
 import '../scan/capture_screen.dart';
 import 'scan_detail_screen.dart';
 
@@ -22,6 +24,13 @@ class ScanHistoryScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Scan History'),
         actions: [
+          IconButton(
+            tooltip: 'Open Collection',
+            onPressed: () => Navigator.of(context).push<bool>(
+              MaterialPageRoute<bool>(builder: (_) => const CollectionScreen()),
+            ),
+            icon: const Icon(Icons.collections_bookmark_outlined),
+          ),
           ListenableBuilder(
             listenable: KahoyStore.instance,
             builder: (context, _) => IconButton(
@@ -37,41 +46,31 @@ class ScanHistoryScreen extends StatelessWidget {
       ),
       body: SafeArea(
         top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: _PrivacyBanner(),
-            ),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: KahoyStore.instance,
-                builder: (context, _) {
-                  final scans = KahoyStore.instance.scans;
-                  if (scans.isEmpty) return const _EmptyHistory();
-                  return ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                    itemCount: scans.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, i) {
-                      final scan = scans[i];
-                      return _HistoryCard(
-                        scan: scan,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => ScanDetailScreen(scan: scan),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
+        child: ListenableBuilder(
+          listenable: KahoyStore.instance,
+          builder: (context, _) {
+            final scans = KahoyStore.instance.scans;
+            if (scans.isEmpty) return const _EmptyHistory();
+            return ListView.separated(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              itemCount: scans.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, i) {
+                final scan = scans[i];
+                return _HistoryCard(
+                  key: ValueKey(scan.id),
+                  scan: scan,
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ScanDetailScreen(scan: scan),
+                      ),
+                    );
+                  },
+                );
+              },
+            );
+          },
         ),
       ),
     );
@@ -84,7 +83,7 @@ Future<void> _confirmClearHistory(BuildContext context) async {
     builder: (context) => AlertDialog(
       title: const Text('Clear history?'),
       content: const Text(
-        'This will delete all saved scan records and their local photo files from this device.',
+        'This removes all entries from Scan History. Scans and photos saved to Collection will stay available.',
       ),
       actions: [
         TextButton(
@@ -100,50 +99,21 @@ Future<void> _confirmClearHistory(BuildContext context) async {
   );
 
   if (confirmed != true) return;
-  await KahoyStore.instance.clearHistory();
-}
-
-class _PrivacyBanner extends StatelessWidget {
-  const _PrivacyBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _cardBorder),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppColors.mint,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.lock, size: 18, color: AppColors.forest),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Scan history is stored only on this device.',
-              style: AppTextStyles.timestamp.copyWith(
-                fontSize: 13,
-                color: AppColors.brown,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  try {
+    await KahoyStore.instance.clearHistory();
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not clear history. Please try again.'),
+        ),
+      );
+    }
   }
 }
 
 class _HistoryCard extends StatelessWidget {
-  const _HistoryCard({required this.scan, required this.onTap});
+  const _HistoryCard({super.key, required this.scan, required this.onTap});
 
   final ScanHistory scan;
   final VoidCallback onTap;
@@ -234,6 +204,7 @@ class _HistoryCard extends StatelessWidget {
                   ],
                 ),
               ),
+              ScanBookmarkButton(scanId: scan.id),
             ],
           ),
         ),

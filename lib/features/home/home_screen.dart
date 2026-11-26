@@ -7,6 +7,7 @@ import '../../data/store/kahoy_store.dart';
 import '../../widgets/app_header.dart';
 import '../../widgets/recent_scan_tile.dart';
 import '../catalog/species_catalog_screen.dart';
+import '../collection/collection_screen.dart';
 import '../history/scan_detail_screen.dart';
 import '../history/scan_history_screen.dart';
 import '../map/scan_map_screen.dart';
@@ -160,6 +161,13 @@ class _FieldHome extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final VoidCallback onScan;
 
+  Future<void> _openCollection(BuildContext context) async {
+    final browseHistory = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const CollectionScreen()),
+    );
+    if (context.mounted && browseHistory == true) onSelect(3);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = KahoyStore.instance;
@@ -204,6 +212,25 @@ class _FieldHome extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Card(
+                      child: ListTile(
+                        onTap: () => _openCollection(context),
+                        leading: const CircleAvatar(
+                          backgroundColor: AppColors.mint,
+                          foregroundColor: AppColors.forest,
+                          child: Icon(Icons.bookmark_border_rounded),
+                        ),
+                        title: const Text(
+                          'Collection',
+                          style: AppTextStyles.shortcutTitle,
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.forest,
+                        ),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xxl),
@@ -289,27 +316,6 @@ class _ScanHero extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.offline_bolt_outlined,
-                      size: 17,
-                      color: AppColors.mint,
-                    ),
-                    SizedBox(width: AppSpacing.sm),
-                    Flexible(
-                      child: Text(
-                        'Offline identification',
-                        style: TextStyle(
-                          color: AppColors.mint,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.lg),
                 Text(
                   'Identify trees\nby their bark',
                   style: AppTextStyles.heroHeading.copyWith(

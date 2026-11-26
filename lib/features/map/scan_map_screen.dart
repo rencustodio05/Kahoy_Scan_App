@@ -42,20 +42,41 @@ class ScanMapScreen extends StatefulWidget {
   State<ScanMapScreen> createState() => _ScanMapScreenState();
 }
 
-class _ScanMapScreenState extends State<ScanMapScreen> {
+class _ScanMapScreenState extends State<ScanMapScreen>
+    with SingleTickerProviderStateMixin {
+  static const _minSheetSize = .12;
+  static const _collapsedSheetSize = .14;
+  static const _expandedSheetSize = .85;
+  static const _moveDuration = Duration(milliseconds: 380);
+
   final _map = MapController();
+  final _sheet = DraggableScrollableController();
   final _locationService = CaptureLocationService();
   late final _tileProvider = widget.tileProvider ?? NetworkTileProvider();
+  late final _cameraAnimation = AnimationController(
+    vsync: this,
+    duration: _moveDuration,
+  );
+  ScrollController? _sheetContent;
+  VoidCallback? _cameraFrame;
   CaptureLocation? _currentLocation;
+  String? _selectedScanId;
   String _speciesFilter = '';
-  bool _showList = false;
-  bool _tileError = false;
   bool _locating = false;
   bool _readingLocation = false;
 
   @override
+  void initState() {
+    super.initState();
+    _selectedScanId = widget.initialScanId;
+    _cameraAnimation.addListener(() => _cameraFrame?.call());
+  }
+
+  @override
   void dispose() {
     if (_readingLocation) unawaited(_locationService.cancel());
+    _cameraAnimation.dispose();
+    _sheet.dispose();
     _map.dispose();
     super.dispose();
   }
@@ -78,10 +99,10 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
     setState(() {
       _locating = false;
       _currentLocation = location;
-      if (location != null) _showList = false;
     });
     if (location != null) {
-      _map.move(_point(location), 16);
+      _resizeSheet(_collapsedSheetSize);
+      _animateCamera(_point(location));
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -95,12 +116,45 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
     }
   }
 
-  void _showTileError() {
-    if (_tileError) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_tileError) setState(() => _tileError = true);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+  void _resizeSheet(double size) {
+    if (!_sheet.isAttached) return;
+    final content = _sheetContent;
+    if (size == _collapsedSheetSize &&
+        content != null &&
+        content.hasClients &&
+        content.offset != 0) {
+      content.jumpTo(0);
+    }
+    unawaited(
+      _sheet.animateTo(
+        size,
+        duration: _moveDuration,
+        curve: Curves.easeInOutCubic,
+      ),
+    );
+  }
+
+  void _animateCamera(LatLng target) {
+    final camera = _map.camera;
+    final start = camera.center;
+    final latitude = Tween<double>(begin: start.latitude, end: target.latitude);
+    // Take the shorter route for scans on opposite sides of the date line.
+    final longitudeDelta =
+        (target.longitude - start.longitude + 540) % 360 - 180;
+    final zoom = Tween<double>(begin: camera.zoom, end: 16);
+    _cameraFrame = () {
+      final t = Curves.easeInOutCubic.transform(_cameraAnimation.value);
+      final longitude =
+          (start.longitude + longitudeDelta * t + 540) % 360 - 180;
+      _map.move(LatLng(latitude.transform(t), longitude), zoom.transform(t));
+    };
+    _cameraAnimation.forward(from: 0);
+  }
+
+  void _focusScan(ScanHistory scan) {
+    setState(() => _selectedScanId = scan.id);
+    _resizeSheet(_collapsedSheetSize);
+    _animateCamera(_point(scan.location!));
   }
 
   void _showScans(List<ScanHistory> scans) {
@@ -134,6 +188,7 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
   void _selectSpecies(String? speciesId, List<ScanHistory> scans) {
     if (speciesId == null) return;
     setState(() => _speciesFilter = speciesId);
+    _cameraAnimation.stop();
     final points = scans
         .where((scan) => speciesId.isEmpty || scan.speciesId == speciesId)
         .map((scan) => _point(scan.location!))
@@ -155,9 +210,178 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
   Widget build(BuildContext context) {
     final store = KahoyStore.instance;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Locations'),
-        actions: [
+      body: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final scans = store.scans
+              .where((scan) => scan.location != null)
+              .toList();
+          final savedFocus = store.collectionScanById(widget.initialScanId);
+          if (savedFocus != null &&
+              savedFocus.location != null &&
+              !scans.any((scan) => scan.id == savedFocus.id)) {
+            scans.add(savedFocus);
+          }
+          final species = <String, String>{
+            for (final scan in scans) ?scan.speciesId: _speciesName(scan),
+          };
+          final filter = species.containsKey(_speciesFilter)
+              ? _speciesFilter
+              : '';
+          final visible = scans
+              .where((scan) => filter.isEmpty || scan.speciesId == filter)
+              .toList();
+          final points = <LatLng, List<ScanHistory>>{};
+          LatLng? initialFocus;
+          for (final scan in visible) {
+            final point = _point(scan.location!);
+            (points[point] ??= []).add(scan);
+            if (scan.id == widget.initialScanId) initialFocus = point;
+          }
+
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildMap(points, initialFocus),
+              DraggableScrollableSheet(
+                controller: _sheet,
+                initialChildSize: _collapsedSheetSize,
+                minChildSize: _minSheetSize,
+                maxChildSize: _expandedSheetSize,
+                snap: true,
+                snapSizes: const [_collapsedSheetSize],
+                builder: (context, controller) =>
+                    _buildSheet(controller, scans, visible, species, filter),
+              ),
+              SafeArea(
+                bottom: false,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: _buildHeader(),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildMap(
+    Map<LatLng, List<ScanHistory>> points,
+    LatLng? initialFocus,
+  ) {
+    final current = _currentLocation;
+    return FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        initialCenter:
+            initialFocus ??
+            (points.isEmpty ? const LatLng(12.5, 122.3) : points.keys.first),
+        initialZoom: points.isEmpty ? 5 : 16,
+        initialCameraFit: initialFocus == null && points.length > 1
+            ? _bounds(points.keys.toSet())
+            : null,
+        interactionOptions: const InteractionOptions(
+          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+        ),
+        backgroundColor: AppColors.mint,
+        minZoom: 2,
+        maxZoom: 19,
+        onPositionChanged: (_, hasGesture) {
+          if (hasGesture) _cameraAnimation.stop();
+        },
+      ),
+      children: [
+        TileLayer(
+          urlTemplate: _tileUrl,
+          tileProvider: _tileProvider,
+          userAgentPackageName: 'com.example.kahoy_scan',
+          panBuffer: 0,
+        ),
+        MarkerLayer(
+          markers: [
+            for (final entry in points.entries)
+              for (final scan in entry.value)
+                Marker(
+                  key: ValueKey(scan.id),
+                  point: entry.key,
+                  width: 48,
+                  height: 48,
+                  alignment: Alignment.topCenter,
+                  child: IconButton(
+                    onPressed: () => _showScans(entry.value),
+                    tooltip: entry.value.length == 1
+                        ? _speciesName(scan)
+                        : '${entry.value.length} scans here',
+                    icon: Badge.count(
+                      count: entry.value.length,
+                      isLabelVisible: entry.value.length > 1,
+                      child: Icon(
+                        Icons.location_on,
+                        size: 36,
+                        color: scan.id == _selectedScanId
+                            ? AppColors.brown
+                            : AppColors.forest,
+                      ),
+                    ),
+                  ),
+                ),
+            if (current != null)
+              Marker(
+                point: _point(current),
+                width: 38,
+                height: 38,
+                child: Tooltip(
+                  message:
+                      '${current.isEstimate ? 'Estimated' : 'Current'} phone location · ±${current.accuracyMeters.ceil()} m',
+                  child: const Icon(
+                    Icons.my_location,
+                    color: Colors.blue,
+                    size: 26,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        0,
+      ),
+      child: Row(
+        children: [
+          if (ModalRoute.of(context)?.impliesAppBarDismissal ?? false) ...[
+            Material(
+              color: AppColors.cream,
+              shape: const CircleBorder(),
+              child: const BackButton(color: AppColors.forest),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+          ],
+          const Flexible(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: AppColors.cream,
+                borderRadius: BorderRadius.all(Radius.circular(AppRadii.lg)),
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                child: Text('Locations', style: AppTextStyles.sectionTitle),
+              ),
+            ),
+          ),
+          const Spacer(),
           IconButton.filledTonal(
             onPressed: _locating ? null : _locate,
             tooltip: 'Current phone location',
@@ -168,241 +392,230 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
                   )
                 : const Icon(Icons.my_location),
           ),
-          const SizedBox(width: AppSpacing.lg),
         ],
       ),
-      body: SafeArea(
-        child: AnimatedBuilder(
-          animation: store,
-          builder: (context, _) {
-            final scans = store.scans
-                .where((scan) => scan.location != null)
-                .toList();
-            final species = <String, String>{
-              for (final scan in scans) ?scan.speciesId: _speciesName(scan),
-            };
-            final filter = species.containsKey(_speciesFilter)
-                ? _speciesFilter
-                : '';
-            final visible = scans
-                .where((scan) => filter.isEmpty || scan.speciesId == filter)
-                .toList();
-            final points = <LatLng, List<ScanHistory>>{};
-            ScanHistory? focused;
-            for (final scan in visible) {
-              (points[_point(scan.location!)] ??= []).add(scan);
-              if (scan.id == widget.initialScanId) focused = scan;
-            }
-            final focusPoint = focused == null
-                ? null
-                : _point(focused.location!);
-            final current = _currentLocation;
+    );
+  }
 
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    0,
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: false,
-                          icon: Icon(Icons.map_outlined),
-                          label: Text('Map'),
-                        ),
-                        ButtonSegment(
-                          value: true,
-                          icon: Icon(Icons.format_list_bulleted),
-                          label: Text('Saved locations'),
-                        ),
-                      ],
-                      selected: {_showList},
-                      onSelectionChanged: (selected) =>
-                          setState(() => _showList = selected.single),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.md,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${visible.length} saved locations',
-                          style: AppTextStyles.fileName,
-                        ),
-                      ),
-                      if (species.length > 1)
-                        Flexible(
-                          child: DropdownButton<String>(
-                            isExpanded: true,
-                            value: filter,
-                            onChanged: (id) => _selectSpecies(id, scans),
-                            items: [
-                              const DropdownMenuItem(
-                                value: '',
-                                child: Text('All species'),
-                              ),
-                              for (final entry in species.entries)
-                                DropdownMenuItem(
-                                  value: entry.key,
-                                  child: Text(
-                                    entry.value,
-                                    overflow: TextOverflow.ellipsis,
+  Widget _buildSheet(
+    ScrollController controller,
+    List<ScanHistory> allScans,
+    List<ScanHistory> visibleScans,
+    Map<String, String> species,
+    String filter,
+  ) {
+    _sheetContent = controller;
+    return Material(
+      color: AppColors.cream,
+      elevation: 8,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                controller: controller,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: ListenableBuilder(
+                      listenable: _sheet,
+                      builder: (context, _) {
+                        final expanded = _sheet.isAttached && _sheet.size > .5;
+                        return InkWell(
+                          onTap: () => _resizeSheet(
+                            expanded ? _collapsedSheetSize : _expandedSheetSize,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              AppSpacing.xl,
+                              AppSpacing.sm,
+                              AppSpacing.xl,
+                              AppSpacing.md,
+                            ),
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.mutedForestSoft,
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadii.pill,
+                                    ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (_tileError && !_showList)
-                  Material(
-                    color: AppColors.mint,
-                    child: ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.cloud_off_outlined),
-                      title: const Text('Some map tiles are unavailable.'),
-                      trailing: TextButton(
-                        onPressed: () => setState(() => _showList = true),
-                        child: const Text('Open list'),
-                      ),
-                    ),
-                  ),
-                Expanded(
-                  child: IndexedStack(
-                    index: _showList ? 1 : 0,
-                    sizing: StackFit.expand,
-                    children: [
-                      FlutterMap(
-                        mapController: _map,
-                        options: MapOptions(
-                          initialCenter:
-                              focusPoint ??
-                              (points.isEmpty
-                                  ? const LatLng(12.5, 122.3)
-                                  : points.keys.first),
-                          initialZoom: points.isEmpty ? 5 : 16,
-                          initialCameraFit:
-                              focusPoint == null && points.length > 1
-                              ? _bounds(points.keys.toSet())
-                              : null,
-                          interactionOptions: const InteractionOptions(
-                            flags:
-                                InteractiveFlag.all & ~InteractiveFlag.rotate,
-                          ),
-                          backgroundColor: AppColors.mint,
-                          minZoom: 2,
-                          maxZoom: 19,
-                        ),
-                        children: [
-                          TileLayer(
-                            urlTemplate: _tileUrl,
-                            tileProvider: _tileProvider,
-                            userAgentPackageName: 'com.example.kahoy_scan',
-                            panBuffer: 0,
-                            errorTileCallback: (_, _, _) => _showTileError(),
-                          ),
-                          MarkerLayer(
-                            markers: [
-                              for (final entry in points.entries)
-                                for (final scan in entry.value)
-                                  Marker(
-                                    key: ValueKey(scan.id),
-                                    point: entry.key,
-                                    width: 48,
-                                    height: 48,
-                                    alignment: Alignment.topCenter,
-                                    child: IconButton(
-                                      onPressed: () => _showScans(entry.value),
-                                      tooltip: entry.value.length == 1
-                                          ? _speciesName(scan)
-                                          : '${entry.value.length} scans here',
-                                      icon: Badge.count(
-                                        count: entry.value.length,
-                                        isLabelVisible: entry.value.length > 1,
-                                        child: Icon(
-                                          Icons.location_on,
-                                          size: 36,
-                                          color: scan.id == widget.initialScanId
-                                              ? AppColors.brown
-                                              : AppColors.forest,
-                                        ),
+                                const SizedBox(height: AppSpacing.sm),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${visibleScans.length} saved locations',
+                                        style: AppTextStyles.fileName,
                                       ),
                                     ),
-                                  ),
-                              if (current != null)
-                                Marker(
-                                  point: _point(current),
-                                  width: 38,
-                                  height: 38,
-                                  child: Tooltip(
-                                    message:
-                                        '${current.isEstimate ? 'Estimated' : 'Current'} phone location · ±${current.accuracyMeters.ceil()} m',
-                                    child: const Icon(
-                                      Icons.my_location,
-                                      color: Colors.blue,
-                                      size: 26,
+                                    Tooltip(
+                                      message: expanded
+                                          ? 'Collapse saved locations'
+                                          : 'Expand saved locations',
+                                      child: Icon(
+                                        expanded
+                                            ? Icons.keyboard_arrow_down_rounded
+                                            : Icons.keyboard_arrow_up_rounded,
+                                        color: AppColors.forest,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                            ],
+                              ],
+                            ),
                           ),
-                          const SimpleAttributionWidget(
-                            source: Text(_tileAttribution),
-                          ),
-                        ],
-                      ),
-                      if (visible.isEmpty)
-                        const Center(child: Text('No saved GPS locations yet.'))
-                      else
-                        ListView.separated(
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: AppSpacing.md),
-                          itemBuilder: (context, index) => _ScanLocationCard(
-                            scan: visible[index],
-                            onViewOnMap: () {
-                              setState(() => _showList = false);
-                              _map.move(_point(visible[index].location!), 16);
-                            },
-                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (species.length > 1)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.xl,
+                          0,
+                          AppSpacing.xl,
+                          AppSpacing.md,
                         ),
-                    ],
+                        child: DropdownButton<String>(
+                          isExpanded: true,
+                          value: filter,
+                          onChanged: (id) => _selectSpecies(id, allScans),
+                          items: [
+                            const DropdownMenuItem(
+                              value: '',
+                              child: Text('All species'),
+                            ),
+                            for (final entry in species.entries)
+                              DropdownMenuItem(
+                                value: entry.key,
+                                child: Text(
+                                  entry.value,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (visibleScans.isEmpty)
+                    const SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xl,
+                          vertical: AppSpacing.lg,
+                        ),
+                        child: Text(
+                          'No saved GPS locations yet.',
+                          style: AppTextStyles.reviewBody,
+                        ),
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        0,
+                        AppSpacing.lg,
+                        AppSpacing.xxl,
+                      ),
+                      sliver: SliverList.separated(
+                        itemCount: visibleScans.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: AppSpacing.sm),
+                        itemBuilder: (context, index) {
+                          final scan = visibleScans[index];
+                          return _SavedLocationTile(
+                            scan: scan,
+                            selected: scan.id == _selectedScanId,
+                            onTap: () => _focusScan(scan),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(
+                right: AppSpacing.sm,
+                bottom: AppSpacing.xs,
+              ),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FractionallySizedBox(
+                  widthFactor: .4,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      '© $_tileAttribution',
+                      style: AppTextStyles.timestamp,
+                    ),
                   ),
                 ),
-                if (focused != null && !_showList)
-                  ListTile(
-                    tileColor: AppColors.white,
-                    leading: const Icon(
-                      Icons.place_outlined,
-                      color: AppColors.forest,
-                    ),
-                    title: Text(
-                      _speciesName(focused),
-                      style: AppTextStyles.fileName,
-                    ),
-                    subtitle: Text(_coordinates(focused.location!)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _showScans([focused!]),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SavedLocationTile extends StatelessWidget {
+  const _SavedLocationTile({
+    required this.scan,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ScanHistory scan;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const placeholder = ColoredBox(
+      color: AppColors.mint,
+      child: Center(child: Icon(Icons.place_outlined, color: AppColors.forest)),
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      color: selected ? AppColors.mint : AppColors.white,
+      child: ListTile(
+        key: ValueKey('saved-location-${scan.id}'),
+        selected: selected,
+        onTap: onTap,
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          child: SizedBox.square(
+            dimension: 48,
+            child: scan.imagePath.isEmpty
+                ? placeholder
+                : Image(
+                    image: imageFromPath(scan.imagePath),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => placeholder,
                   ),
-              ],
-            );
-          },
+          ),
+        ),
+        title: Text(_speciesName(scan), style: AppTextStyles.fileName),
+        subtitle: Text(
+          '${(scan.confidenceScore * 100).round()}% confidence · ${formatScanTimestamp(scan.timestamp)}\n${_coordinates(scan.location!)}',
+          style: AppTextStyles.timestamp,
+        ),
+        trailing: const Icon(
+          Icons.chevron_right_rounded,
+          color: AppColors.forest,
         ),
       ),
     );
@@ -410,10 +623,9 @@ class _ScanMapScreenState extends State<ScanMapScreen> {
 }
 
 class _ScanLocationCard extends StatelessWidget {
-  const _ScanLocationCard({required this.scan, this.onViewOnMap});
+  const _ScanLocationCard({required this.scan});
 
   final ScanHistory scan;
-  final VoidCallback? onViewOnMap;
 
   @override
   Widget build(BuildContext context) {
@@ -446,12 +658,6 @@ class _ScanLocationCard extends StatelessWidget {
             const SizedBox(height: AppSpacing.sm),
             SelectableText(_coordinates(fix)),
             Text('Estimated accuracy ±${fix.accuracyMeters.ceil()} m'),
-            if (onViewOnMap != null)
-              TextButton.icon(
-                onPressed: onViewOnMap,
-                icon: const Icon(Icons.map_outlined),
-                label: const Text('View on Map'),
-              ),
           ],
         ),
       ),

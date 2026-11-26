@@ -19,7 +19,7 @@ class KahoyStore extends ChangeNotifier {
   static final KahoyStore instance = KahoyStore._();
 
   static const String _dbName = 'kahoy_scan.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   /// Bundled catalog: ang 5 species na na-train. Walang sample scan.
   static const Set<String> _bundledIds = {
@@ -33,6 +33,8 @@ class KahoyStore extends ChangeNotifier {
   Database? _db;
   List<Species> _species = [];
   List<ScanHistory> _scans = [];
+  Map<String, ScanHistory> _collection = {};
+  Future<void>? _scanWrites;
 
   bool get isInitialized => _db != null;
 
@@ -70,7 +72,22 @@ class KahoyStore extends ChangeNotifier {
         'ALTER TABLE ScanHistory ADD COLUMN LocationAccuracy REAL',
       );
     }
+    if (oldVersion < 4) await _createCollection(db);
   }
+
+  // A saved scan owns a snapshot independently of its history row.
+  Future<void> _createCollection(Database db) => db.execute('''
+    CREATE TABLE ScanCollection (
+      ScanID TEXT PRIMARY KEY,
+      SpeciesID TEXT,
+      ImagePath TEXT NOT NULL,
+      ConfidenceScore REAL NOT NULL,
+      Timestamp TEXT NOT NULL,
+      Latitude REAL,
+      Longitude REAL,
+      LocationAccuracy REAL
+    )
+  ''');
 
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
@@ -103,6 +120,8 @@ class KahoyStore extends ChangeNotifier {
       )
     ''');
 
+    await _createCollection(db);
+
     final batch = db.batch();
     for (final s in MockData.species.where((s) => _bundledIds.contains(s.id))) {
       batch.insert('Species', _speciesToRow(s));
@@ -117,8 +136,12 @@ class KahoyStore extends ChangeNotifier {
       orderBy: 'CommonName COLLATE NOCASE',
     );
     final scanRows = await db.query('ScanHistory');
+    final savedRows = await db.query('ScanCollection');
     _species = speciesRows.map(_speciesFromRow).toList();
     _scans = scanRows.map(_scanFromRow).toList();
+    _collection = {
+      for (final scan in savedRows.map(_scanFromRow)) scan.id: scan,
+    };
     notifyListeners();
   }
 
@@ -163,44 +186,105 @@ class KahoyStore extends ChangeNotifier {
     return list;
   }
 
-  Future<void> addScan(ScanHistory scan) async {
+  Future<T> _writeScan<T>(Future<T> Function() write) {
+    final previous = _scanWrites;
+    final pending = previous == null
+        ? Future<T>.microtask(write)
+        : previous.then((_) => write());
+    late final Future<void> tail;
+    void release() {
+      if (identical(_scanWrites, tail)) _scanWrites = null;
+    }
+
+    tail = pending.then<void>(
+      (_) => release(),
+      onError: (Object _, StackTrace _) => release(),
+    );
+    _scanWrites = tail;
+    return pending;
+  }
+
+  Future<void> addScan(ScanHistory scan) => _writeScan(() async {
+    _scans.removeWhere((existing) => existing.id == scan.id);
     _scans.add(scan);
     notifyListeners();
     try {
-      await _db?.insert('ScanHistory', {
-        'ScanID': scan.id,
-        'SpeciesID': scan.speciesId,
-        'ImagePath': scan.imagePath,
-        'ConfidenceScore': scan.confidenceScore,
-        'Timestamp': scan.timestamp.toIso8601String(),
-        'Latitude': scan.location?.latitude,
-        'Longitude': scan.location?.longitude,
-        'LocationAccuracy': scan.location?.accuracyMeters,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await _db?.insert(
+        'ScanHistory',
+        _scanToRow(scan),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     } catch (e) {
       debugPrint('[Kahoy] hindi na-save ang scan: $e');
     }
-  }
+  });
 
-  Future<void> clearHistory() async {
+  Future<void> clearHistory() => _writeScan(() async {
+    final photos = _scans.map((scan) => scan.imagePath).toSet();
+    await _db?.delete('ScanHistory');
+    _scans = [];
+    notifyListeners();
+    await _deleteUnreferencedPhotos(photos);
+  });
+
+  List<ScanHistory> get collectionScans => List.of(_collection.values);
+
+  ScanHistory? collectionScanById(String? scanId) => _collection[scanId];
+
+  bool isInCollection(String scanId) => _collection.containsKey(scanId);
+
+  Future<bool> setCollectionSaved(String scanId, {required bool saved}) =>
+      _writeScan(() async {
+        final existing = _collection[scanId];
+        if (saved == (existing != null)) return false;
+        if (saved) {
+          final scan = _scans.where((scan) => scan.id == scanId).firstOrNull;
+          if (scan == null) throw StateError('Scan is no longer available.');
+          await _db?.insert(
+            'ScanCollection',
+            _scanToRow(scan),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+          _collection[scanId] = scan;
+          notifyListeners();
+        } else if (existing != null) {
+          await _db?.delete(
+            'ScanCollection',
+            where: 'ScanID = ?',
+            whereArgs: [scanId],
+          );
+          _collection.remove(scanId);
+          notifyListeners();
+          await _deleteUnreferencedPhotos({existing.imagePath});
+        }
+        return true;
+      });
+
+  Future<void> _deleteUnreferencedPhotos(Set<String> candidates) async {
+    final retained = {
+      for (final scan in _scans) p.normalize(scan.imagePath),
+      for (final scan in _collection.values) p.normalize(scan.imagePath),
+    };
+    final unused = candidates.where(
+      (path) => p.isAbsolute(path) && !retained.contains(p.normalize(path)),
+    );
+    if (unused.isEmpty) return;
+
     try {
       final appDir = await getApplicationDocumentsDirectory();
-      final scansDir = Directory(p.join(appDir.path, 'scans'));
-      if (await scansDir.exists()) {
-        final files = await scansDir.list().toList();
-        for (final entry in files) {
-          if (entry is File) {
-            await entry.delete();
-          }
+      final scansDir = p.normalize(p.join(appDir.path, 'scans'));
+      for (final path in unused) {
+        if (p.dirname(p.normalize(path)) != scansDir) continue;
+        final file = File(path);
+        try {
+          if (await file.exists()) await file.delete();
+        } on FileSystemException catch (error) {
+          debugPrint('[Kahoy] hindi na-delete ang saved photo: $error');
         }
       }
     } catch (e) {
       debugPrint('[Kahoy] hindi na-delete ang saved files: $e');
     }
-
-    await _db?.delete('ScanHistory');
-    _scans = <ScanHistory>[];
-    notifyListeners();
   }
 
   // ---------------------------------------------------------------- Mapping
@@ -239,6 +323,17 @@ class KahoyStore extends ChangeNotifier {
     if (value == null || value.isEmpty) return const [];
     return (jsonDecode(value) as List<dynamic>).cast<String>();
   }
+
+  Map<String, Object?> _scanToRow(ScanHistory scan) => {
+    'ScanID': scan.id,
+    'SpeciesID': scan.speciesId,
+    'ImagePath': scan.imagePath,
+    'ConfidenceScore': scan.confidenceScore,
+    'Timestamp': scan.timestamp.toIso8601String(),
+    'Latitude': scan.location?.latitude,
+    'Longitude': scan.location?.longitude,
+    'LocationAccuracy': scan.location?.accuracyMeters,
+  };
 
   ScanHistory _scanFromRow(Map<String, Object?> r) => ScanHistory(
     id: r['ScanID'] as String,

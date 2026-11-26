@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../data/models/scan_history.dart';
 import '../../widgets/capture_location_card.dart';
+import '../../widgets/scan_bookmark_button.dart';
 import '../catalog/species_catalog_screen.dart';
 
 const Color _cardFill = Color.fromRGBO(255, 255, 255, 0.7);
@@ -44,7 +45,10 @@ class LowConfidenceScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Header(onBack: () => Navigator.of(context).maybePop()),
+              _Header(
+                scanId: scan.id,
+                onBack: () => Navigator.of(context).maybePop(),
+              ),
               const SizedBox(height: 16),
               if (scan.location != null) ...[
                 CaptureLocationCard(location: scan.location, scanId: scan.id),
@@ -212,8 +216,9 @@ class LowConfidenceScreen extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onBack});
+  const _Header({required this.scanId, required this.onBack});
 
+  final String scanId;
   final VoidCallback onBack;
 
   @override
@@ -248,6 +253,10 @@ class _Header extends StatelessWidget {
           Text(
             'Scan Result',
             style: AppTextStyles.speciesName.copyWith(letterSpacing: 0),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ScanBookmarkButton(scanId: scanId),
           ),
         ],
       ),
